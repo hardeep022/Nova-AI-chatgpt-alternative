@@ -1,25 +1,28 @@
-import { useState, useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTranslation } from '../i18n/I18nContext';
+import type { Conversation } from '../types';
 
-function formatRelativeDate(timestamp: number): string {
-  const date = new Date(timestamp);
-  const now = new Date();
-  const diffDays = Math.floor((now.getTime() - date.getTime()) / 86400000);
-  if (diffDays === 0) return 'Today';
-  if (diffDays === 1) return 'Yesterday';
-  if (diffDays < 7) return `${diffDays} days ago`;
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+interface Props {
+  onOpenTools?: () => void;
+  onOpenMemory?: () => void;
+  onOpenScreenGuide?: () => void;
+  onOpenCanvas?: () => void;
+  onOpenImageGen?: () => void;
 }
 
-export function Sidebar() {
+export function Sidebar({
+  onOpenTools,
+  onOpenMemory,
+  onOpenScreenGuide,
+  onOpenCanvas,
+  onOpenImageGen,
+}: Props) {
   const { state, dispatch } = useApp();
   const { t } = useTranslation();
-  const { conversations, activeConversationId, currentUser } = state;
-
   const [searchQuery, setSearchQuery] = useState('');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState('');
+
+  const { conversations, activeConversationId, currentUser } = state;
 
   const handleNewChat = () => {
     dispatch({ type: 'NEW_CHAT' });
@@ -34,290 +37,196 @@ export function Sidebar() {
     dispatch({ type: 'DELETE_CHAT', id });
   };
 
-  const startRename = (e: React.MouseEvent, id: string, title: string) => {
-    e.stopPropagation();
-    setEditingId(id);
-    setEditTitle(title);
-  };
-
-  const saveRename = (id: string) => {
-    if (editTitle.trim()) {
-      dispatch({ type: 'SET_TITLE', conversationId: id, title: editTitle.trim() });
-    }
-    setEditingId(null);
-  };
-
   const handleTogglePin = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     dispatch({ type: 'TOGGLE_PIN', conversationId: id });
   };
 
-  const { filteredConversations, groups } = useMemo(() => {
-    const filtered = conversations.filter(c => {
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase();
-      return (
-        c.title.toLowerCase().includes(q) ||
-        c.messages.some(m => m.content.toLowerCase().includes(q))
-      );
-    });
+  // Group conversations: Pinned, Today, Yesterday, Previous 7 Days, Older
+  const groupedConversations = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+    const filtered = conversations.filter(c =>
+      !query || c.title.toLowerCase().includes(query) || c.messages.some(m => m.content.toLowerCase().includes(query))
+    );
 
-    const pinned = filtered.filter(c => c.pinned);
-    const unpinned = filtered.filter(c => !c.pinned);
+    const now = Date.now();
+    const oneDay = 24 * 60 * 60 * 1000;
+    const todayStart = new Date().setHours(0, 0, 0, 0);
+    const yesterdayStart = todayStart - oneDay;
+    const sevenDaysStart = todayStart - (7 * oneDay);
 
-    const res: { label: string; items: typeof conversations }[] = [];
-    if (pinned.length > 0) {
-      res.push({ label: '📌 Pinned', items: pinned });
-    }
+    const pinned: Conversation[] = [];
+    const today: Conversation[] = [];
+    const yesterday: Conversation[] = [];
+    const previous7Days: Conversation[] = [];
+    const older: Conversation[] = [];
 
-    const seen = new Set<string>();
-    for (const conv of unpinned) {
-      const label = formatRelativeDate(conv.updatedAt);
-      if (!seen.has(label)) {
-        seen.add(label);
-        res.push({ label, items: [] });
+    for (const c of filtered) {
+      if (c.pinned) {
+        pinned.push(c);
+      } else if (c.updatedAt >= todayStart) {
+        today.push(c);
+      } else if (c.updatedAt >= yesterdayStart) {
+        yesterday.push(c);
+      } else if (c.updatedAt >= sevenDaysStart) {
+        previous7Days.push(c);
+      } else {
+        older.push(c);
       }
-      res[res.length - 1].items.push(conv);
     }
-    return { filteredConversations: filtered, groups: res };
+
+    const groups: Array<{ label: string; items: Conversation[] }> = [];
+    if (pinned.length > 0) groups.push({ label: '📌 Pinned', items: pinned });
+    if (today.length > 0) groups.push({ label: '🕒 Today', items: today });
+    if (yesterday.length > 0) groups.push({ label: '🕒 Yesterday', items: yesterday });
+    if (previous7Days.length > 0) groups.push({ label: '🕒 Previous 7 Days', items: previous7Days });
+    if (older.length > 0) groups.push({ label: '📁 Older', items: older });
+
+    return groups;
   }, [conversations, searchQuery]);
 
-
   return (
-    <aside className="sidebar">
-      {/* Header */}
-      <div className="sidebar-header">
-        <div className="logo-row">
-          <div className="logo-icon">✦</div>
-          <span className="logo-text">Hardeep Assistant</span>
+    <aside className="nova-sidebar">
+      {/* ── 1. Top Branding & New Chat ── */}
+      <div className="sidebar-top">
+        <div className="sidebar-brand-row">
+          <div className="sidebar-brand">
+            <div className="nova-logo-badge">✦</div>
+            <span className="nova-brand-name">Nova</span>
+          </div>
+          <span className="sidebar-pro-pill">PRO</span>
         </div>
-        <button className="new-chat-btn" onClick={handleNewChat} id="new-chat-btn">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+
+        <button className="sidebar-new-chat-btn" onClick={handleNewChat} id="new-chat-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
             <line x1="12" y1="5" x2="12" y2="19" />
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
-          {t('newChat')}
+          <span>{t('newChat')}</span>
+          <kbd className="sidebar-kbd">Ctrl+N</kbd>
         </button>
+      </div>
 
-        {/* Search Bar */}
-        <div style={{ padding: '8px 0 0 0', position: 'relative' }}>
+      {/* ── 2. Primary Navigation Tools ── */}
+      <div className="sidebar-nav-section">
+        <div className="sidebar-section-title">WORKSPACE</div>
+        <div className="sidebar-nav-grid">
+          <button
+            className={`sidebar-nav-item ${!activeConversationId ? 'active' : ''}`}
+            onClick={handleNewChat}
+            title="Nova Home & Conversation"
+          >
+            <span className="nav-item-icon">💬</span>
+            <span className="nav-item-label">Home & Chat</span>
+          </button>
+
+          {onOpenScreenGuide && (
+            <button
+              className="sidebar-nav-item"
+              onClick={onOpenScreenGuide}
+              title="Screen Guide & Real-Time AI Viewfinder"
+            >
+              <span className="nav-item-icon">🖥️</span>
+              <span className="nav-item-label">Screen Guide</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ── 3. Search Bar ── */}
+      <div className="sidebar-search-container">
+        <div className="sidebar-search-box">
+          <span className="search-icon">🔍</span>
           <input
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search chats…"
-            style={{
-              width: '100%',
-              background: 'var(--bg-input)',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--r-sm)',
-              padding: '6px 28px 6px 10px',
-              fontSize: '12px',
-              color: 'var(--text-primary)',
-            }}
+            placeholder="Search conversations…"
+            className="sidebar-search-input"
           />
           {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              style={{
-                position: 'absolute',
-                right: '8px',
-                top: '14px',
-                background: 'none',
-                border: 'none',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-                fontSize: '12px',
-              }}
-            >
+            <button className="search-clear-btn" onClick={() => setSearchQuery('')}>
               ×
             </button>
           )}
         </div>
-
-        {/* Quick Tools Nav */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', paddingTop: '8px' }}>
-          <button
-            onClick={() => dispatch({ type: 'SET_PRODUCTIVITY_OPEN', open: true })}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '4px',
-              padding: '6px 8px',
-              borderRadius: 'var(--r-xs)',
-              border: '1px solid var(--border)',
-              background: 'var(--bg-card)',
-              color: 'var(--text-secondary)',
-              fontSize: '11px',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
-            title="Tasks & Notes"
-          >
-            <span>⚡</span>
-            <span>{t('tasks')}</span>
-          </button>
-          <button
-            onClick={() => dispatch({ type: 'SET_SECURITY_TOOLS_OPEN', open: true })}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '4px',
-              padding: '6px 8px',
-              borderRadius: 'var(--r-xs)',
-              border: '1px solid var(--border)',
-              background: 'var(--bg-card)',
-              color: 'var(--text-secondary)',
-              fontSize: '11px',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
-            title="Cybersecurity Toolkit"
-          >
-            <span>🛡️</span>
-            <span>{t('cybersecurity')}</span>
-          </button>
-        </div>
       </div>
 
-      {/* Conversation List */}
-      <nav className="conv-list" aria-label="Conversations">
-        {conversations.length === 0 ? (
-          <p style={{ color: 'var(--text-muted)', fontSize: '12px', textAlign: 'center', padding: '24px 16px' }}>
-            No conversations yet.
-            <br />Start a new chat above!
-          </p>
-        ) : filteredConversations.length === 0 ? (
-          <p style={{ color: 'var(--text-muted)', fontSize: '12px', textAlign: 'center', padding: '24px 16px' }}>
-            No matches found.
-          </p>
-        ) : null}
-
-        {groups.map(group => (
-          <div key={group.label}>
-            <div className="conv-section-label">{group.label}</div>
-            {group.items.map(conv => (
-              <div
-                key={conv.id}
-                className={`conv-item${conv.id === activeConversationId ? ' active' : ''}`}
-                onClick={() => handleSelect(conv.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={e => e.key === 'Enter' && handleSelect(conv.id)}
-              >
-                <span className="conv-item-icon">
-                  {conv.pinned ? '📌' : conv.messages.length === 0 ? '💬' : '🗨️'}
-                </span>
-                <div className="conv-item-body">
-                  {editingId === conv.id ? (
-                    <input
-                      type="text"
-                      value={editTitle}
-                      onChange={e => setEditTitle(e.target.value)}
-                      onBlur={() => saveRename(conv.id)}
-                      onKeyDown={e => e.key === 'Enter' && saveRename(conv.id)}
-                      style={{
-                        background: 'var(--bg-input)',
-                        color: 'var(--text-primary)',
-                        border: '1px solid var(--accent)',
-                        borderRadius: 'var(--r-xs)',
-                        padding: '2px 4px',
-                        fontSize: '12px',
-                        width: '100%',
-                      }}
-                      autoFocus
-                      onClick={e => e.stopPropagation()}
-                    />
-                  ) : (
-                    <div className="conv-item-title">{conv.title}</div>
-                  )}
-                  <div className="conv-item-time">
-                    {conv.messages.length} message{conv.messages.length !== 1 ? 's' : ''}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                  <button
-                    className="conv-delete-btn"
-                    onClick={e => handleTogglePin(e, conv.id)}
-                    title={conv.pinned ? 'Unpin conversation' : 'Pin conversation'}
-                    aria-label={conv.pinned ? 'Unpin conversation' : 'Pin conversation'}
-                    style={{ opacity: conv.pinned ? 1 : 0.6 }}
-                  >
-                    {conv.pinned ? '📍' : '📌'}
-                  </button>
-                  <button
-                    className="conv-delete-btn"
-                    onClick={e => startRename(e, conv.id, conv.title)}
-                    title="Rename chat"
-                    aria-label="Rename chat"
-                  >
-                    ✏️
-                  </button>
-                  <button
-                    className="conv-delete-btn"
-                    onClick={e => handleDelete(e, conv.id)}
-                    title="Delete conversation"
-                    aria-label="Delete conversation"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                      <polyline points="3 6 5 6 21 6" />
-                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                      <path d="M10 11v6M14 11v6" />
-                      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-            ))}
+      {/* ── 4. Conversation History Groups ── */}
+      <div className="sidebar-history-list">
+        {groupedConversations.length === 0 ? (
+          <div className="sidebar-empty-history">
+            {searchQuery ? 'No matching conversations' : 'No conversations yet'}
           </div>
-        ))}
-      </nav>
+        ) : (
+          groupedConversations.map(group => (
+            <div key={group.label} className="sidebar-history-group">
+              <div className="sidebar-group-label">{group.label}</div>
+              <div className="sidebar-group-items">
+                {group.items.map(conv => {
+                  const isActive = conv.id === activeConversationId;
+                  const timeStr = new Date(conv.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-      {/* Footer */}
-      <div className="sidebar-footer" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        {/* User Account / Profile Button */}
-        <button
-          className="settings-btn"
-          onClick={() => dispatch({ type: 'SET_AUTH_OPEN', open: true })}
-          style={{ width: '100%', justifyContent: 'flex-start', gap: '8px' }}
-        >
-          <span style={{ fontSize: '14px' }}>👤</span>
-          <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {currentUser ? currentUser.displayName : t('login')}
-          </span>
-          {currentUser && (
-            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22c55e' }} />
-          )}
-        </button>
+                  return (
+                    <div
+                      key={conv.id}
+                      className={`sidebar-conv-item ${isActive ? 'active' : ''}`}
+                      onClick={() => handleSelect(conv.id)}
+                    >
+                      <div className="conv-item-main">
+                        <span className="conv-item-title">{conv.title || 'New Conversation'}</span>
+                        <span className="conv-item-time">{timeStr}</span>
+                      </div>
 
-        {/* Action Audit Logs Button */}
-        <button
-          className="settings-btn"
-          onClick={() => dispatch({ type: 'SET_ACTION_LOGS_OPEN', open: true })}
-          style={{ width: '100%', justifyContent: 'flex-start', gap: '8px' }}
-        >
-          <span style={{ fontSize: '14px' }}>📜</span>
-          <span>{t('auditLogs')}</span>
-        </button>
+                      {/* Item Actions (Pin, Delete) */}
+                      <div className="conv-item-actions">
+                        <button
+                          className={`conv-action-btn pin ${conv.pinned ? 'pinned' : ''}`}
+                          onClick={e => handleTogglePin(e, conv.id)}
+                          title={conv.pinned ? 'Unpin' : 'Pin to top'}
+                        >
+                          📌
+                        </button>
+                        <button
+                          className="conv-action-btn delete"
+                          onClick={e => handleDelete(e, conv.id)}
+                          title="Delete conversation"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
 
-        {/* Settings Button */}
-        <button
-          className="settings-btn"
-          onClick={() => dispatch({ type: 'SET_SETTINGS_OPEN', open: true })}
-          id="settings-btn"
-          style={{ width: '100%', justifyContent: 'flex-start', gap: '8px' }}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-          {t('settings')}
-        </button>
+      {/* ── 5. Bottom Profile & Settings Card ── */}
+      <div className="sidebar-footer">
+        <div className="sidebar-profile-card" onClick={() => dispatch({ type: 'SET_AUTH_OPEN', open: true })}>
+          <div className="profile-avatar">
+            <span>👤</span>
+            <span className="profile-status-dot" />
+          </div>
+          <div className="profile-meta">
+            <span className="profile-name">{currentUser?.displayName || 'Hardeep Singh'}</span>
+            <span className="profile-role">Pro Owner</span>
+          </div>
+          <button
+            className="sidebar-settings-icon-btn"
+            onClick={e => {
+              e.stopPropagation();
+              dispatch({ type: 'SET_SETTINGS_OPEN', open: true });
+            }}
+            title="Settings (Ctrl+,)"
+          >
+            ⚙️
+          </button>
+        </div>
       </div>
     </aside>
   );
 }
-

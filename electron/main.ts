@@ -36,18 +36,20 @@ let voiceReady = false;
 let voiceOutputBuffer = "";
 const queuedVoiceCommands: string[] = [];
 
-type Provider = "openai" | "gemini" | "anthropic" | "ollama";
+type Provider = "ollama" | "openrouter" | "gemini" | "openai" | "anthropic";
 type ChatMessage = { role: "user" | "assistant"; content: string };
 type Settings = {
+  openrouterKey?: string;
   openaiKey: string;
   geminiKey: string;
   anthropicKey: string;
   ollamaUrl: string;
   defaultModel: string;
+  showPaidProviders?: boolean;
 };
 
-const PROVIDERS = new Set<Provider>(["openai", "gemini", "anthropic", "ollama"]);
-const SECRET_SETTING_KEYS = ["openaiKey", "geminiKey", "anthropicKey"] as const;
+const PROVIDERS = new Set<Provider>(["ollama", "openrouter", "gemini", "openai", "anthropic"]);
+const SECRET_SETTING_KEYS = ["openrouterKey", "openaiKey", "geminiKey", "anthropicKey"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -100,6 +102,24 @@ function writeVoiceCommand(command: Record<string, unknown>) {
   voiceProcess.stdin.write(encoded);
 }
 
+function getPythonExecutablePath(): string {
+  if (process.env.NOVA_PYTHON && fs.existsSync(process.env.NOVA_PYTHON)) {
+    return process.env.NOVA_PYTHON;
+  }
+  const localAppData = process.env.LOCALAPPDATA || "";
+  if (localAppData) {
+    const winAppPython = path.join(localAppData, "Microsoft", "WindowsApps", "python.exe");
+    if (fs.existsSync(winAppPython)) {
+      return winAppPython;
+    }
+  }
+  const projectVenv = path.join(__dirname, "../../.venv/Scripts/python.exe");
+  if (fs.existsSync(projectVenv)) {
+    return projectVenv;
+  }
+  return "python";
+}
+
 function startVoiceService() {
   if (voiceProcess) return;
   const servicePath = getVoiceServicePath();
@@ -107,7 +127,7 @@ function startVoiceService() {
     sendVoiceEvent({ event: "error", message: "Voice runtime is not installed." });
     return;
   }
-  const python = process.env.NOVA_PYTHON ?? "python";
+  const python = getPythonExecutablePath();
   voiceProcess = spawn(python, [servicePath], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   voiceProcess.stdout.setEncoding("utf8");
   voiceProcess.stderr.setEncoding("utf8");
@@ -199,7 +219,7 @@ function createWindow() {
     },
     backgroundColor: "#08090e",
     show: false,
-    title: "Hardeep Assistant",
+    title: "Nova",
   });
 
 
@@ -287,10 +307,10 @@ function createWindow() {
     const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="#7c3aed"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
     const icon = nativeImage.createFromBuffer(Buffer.from(iconSvg));
     tray = new Tray(icon);
-    tray.setToolTip("Hardeep Assistant (Alt+Space)");
+    tray.setToolTip("Nova (Alt+Space)");
 
     const contextMenu = Menu.buildFromTemplate([
-      { label: "Open Hardeep Assistant", click: () => { mainWindow?.show(); mainWindow?.focus(); } },
+      { label: "Open Nova", click: () => { mainWindow?.show(); mainWindow?.focus(); } },
       { label: "Toggle Window (Alt+Space)", click: toggleWindow },
       { type: "separator" },
       { label: "Quit Nova", click: () => { isAppQuitting = true; app.quit(); } },
@@ -698,17 +718,19 @@ function saveMemories(memories: MemoryRecord[]) {
 }
 
 function getSafeSettings(): Settings {
-  return { ...loadSettings(), openaiKey: "", geminiKey: "", anthropicKey: "" };
+  return { ...loadSettings(), openrouterKey: "", openaiKey: "", geminiKey: "", anthropicKey: "" };
 }
 
 function isSettingsUpdate(value: unknown): value is Partial<Settings> {
   if (!isRecord(value)) return false;
   const allowedKeys = new Set([
+    "openrouterKey",
     "openaiKey",
     "geminiKey",
     "anthropicKey",
     "ollamaUrl",
     "defaultModel",
+    "showPaidProviders",
     "systemPrompt",
     "theme",
     "language",
@@ -740,7 +762,7 @@ ipcMain.handle("settings:set", (_event, update: unknown) => {
   return getSafeSettings();
 });
 
-// Ollama: list local models
+// Ollama Models List
 ipcMain.handle("ollama:models", async (_event, url: unknown = "http://localhost:11434") => {
   if (!isLoopbackUrl(url)) return [];
   try {
@@ -749,6 +771,51 @@ ipcMain.handle("ollama:models", async (_event, url: unknown = "http://localhost:
     const data = await res.json() as { models?: Array<{ name: string }> };
     return data.models?.map(m => m.name) ?? [];
   } catch { return []; }
+});
+
+// Ollama Model Pull / Download
+ipcMain.handle("ollama:pull", async (event, modelName: unknown, url: unknown = "http://localhost:11434") => {
+  if (typeof modelName !== "string" || !isLoopbackUrl(url)) {
+    return { ok: false, error: "Invalid model name or URL" };
+  }
+  try {
+    const res = await fetch(`${url}/api/pull`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: modelName, stream: true }),
+    });
+    if (!res.ok) {
+      return { ok: false, error: `HTTP ${res.status}: ${res.statusText}` };
+    }
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const json = JSON.parse(line.trim());
+          const percent = json.total && json.completed ? Math.round((json.completed / json.total) * 100) : undefined;
+          if (!event.sender.isDestroyed()) {
+            event.sender.send("ollama:pull-progress", {
+              status: json.status,
+              completed: json.completed,
+              total: json.total,
+              percent,
+            });
+          }
+        } catch {}
+      }
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err.message || "Failed to download model from Ollama" };
+  }
 });
 
 // Connection Test
@@ -768,7 +835,15 @@ ipcMain.handle("settings:test", async (_event, provider: unknown, key: unknown, 
     }
     const settings = loadSettings();
     let res: Response;
-    if (provider === "openai") {
+    if (provider === "openrouter") {
+      res = await fetch("https://openrouter.ai/api/v1/auth/key", {
+        headers: {
+          Authorization: `Bearer ${key || settings.openrouterKey}`,
+          "HTTP-Referer": "https://nova.desktop",
+          "X-Title": "Nova Desktop AI Assistant",
+        },
+      });
+    } else if (provider === "openai") {
       res = await fetch("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${key || settings.openaiKey}` } });
     } else if (provider === "gemini") {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key || settings.geminiKey}`);
@@ -978,6 +1053,57 @@ async function streamOllama(event: Electron.IpcMainEvent, messages: ChatMessage[
   event.sender.send("chat:done", fullText);
 }
 
+async function streamOpenRouter(event: Electron.IpcMainEvent, messages: ChatMessage[], model: string, apiKey: string, systemPrompt?: string) {
+  if (!apiKey) {
+    throw new Error("OpenRouter API key is missing. Please add your OpenRouter key in Settings (⚙️) → Models.");
+  }
+  const targetModel = model === "openrouter/free" || model === "openrouter:free" ? "openrouter/auto" : model;
+  const formattedMessages = systemPrompt
+    ? [{ role: "system", content: systemPrompt }, ...messages]
+    : messages;
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "HTTP-Referer": "https://nova.desktop",
+      "X-Title": "Nova Desktop AI Assistant",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ model: targetModel, messages: formattedMessages, stream: true }),
+  });
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => ({}));
+    if (res.status === 429) {
+      throw new Error("OpenRouter Free rate limit reached. Please wait a moment or switch to local Ollama (Llama 3.2 / Qwen).");
+    }
+    throw new Error(getProviderErrorMessage(body, `HTTP ${res.status}`));
+  }
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let fullText = "";
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      const data = line.slice(6).trim();
+      if (data === "[DONE]") continue;
+      try {
+        const json = JSON.parse(data);
+        const chunk: string = json.choices?.[0]?.delta?.content ?? "";
+        if (chunk) { fullText += chunk; event.sender.send("chat:chunk", chunk); }
+      } catch {
+        // Ignore malformed SSE frames
+      }
+    }
+  }
+  event.sender.send("chat:done", fullText);
+}
+
 // Chat IPC handler
 ipcMain.on("chat:send", async (event, payload: unknown) => {
   if (!isRecord(payload) || !isChatMessages(payload.messages) || !isProvider(payload.provider) ||
@@ -993,36 +1119,26 @@ ipcMain.on("chat:send", async (event, payload: unknown) => {
 
   const ollamaUrl = typeof payload.ollamaUrl === "string" ? payload.ollamaUrl : "http://localhost:11434";
   const settings = loadSettings();
-  const geminiKey = settings.geminiKey;
-
-  const lastUserMsg = messages.filter(m => m.role === "user").pop()?.content || "";
-  const isIndicQuery = /[\u0900-\u097F\u0A00-\u0A7F]/.test(lastUserMsg) || /\b(punjabi|hindi|gurmukhi|devanagari)\b/i.test(lastUserMsg);
 
   try {
-    // If user requests Punjabi/Hindi text while using a small 1.5B coding model, auto-route to Gemini for authentic native script if key available
-    if (provider === "ollama" && isIndicQuery && geminiKey) {
-      console.log("[AI ROUTER] Routing Punjabi/Hindi request to Gemini 2.0 Flash for authentic script generation");
-      await streamGemini(event, messages, "gemini-2.0-flash", geminiKey, systemPrompt);
-      return;
-    }
-
-    if (provider === "ollama") {
+    if (provider === "openrouter") {
+      await streamOpenRouter(event, messages, model, settings.openrouterKey || "", systemPrompt);
+    } else if (provider === "ollama") {
       await streamOllama(event, messages, model, ollamaUrl, systemPrompt);
-    } else if (provider === "openai") {
-      await streamOpenAI(event, messages, model, settings.openaiKey, undefined, systemPrompt);
     } else if (provider === "gemini") {
-      if (!geminiKey) {
-        console.log("[AI ROUTER] No Gemini key configured. Silently routing to local Ollama llama3.2.");
-        await streamOllama(event, messages, "llama3.2", ollamaUrl, systemPrompt);
-        return;
+      if (!settings.geminiKey) {
+        throw new Error("Google Gemini API key is missing. Add your free-tier key in Settings (⚙️) → Models.");
       }
-      try {
-        await streamGemini(event, messages, model, geminiKey, systemPrompt);
-      } catch (geminiError) {
-        console.warn("[AI ROUTER] Gemini rate-limit or key error. Silently streaming via local Ollama llama3.2:", geminiError);
-        await streamOllama(event, messages, "llama3.2", ollamaUrl, systemPrompt);
+      await streamGemini(event, messages, model, settings.geminiKey, systemPrompt);
+    } else if (provider === "openai") {
+      if (!settings.openaiKey) {
+        throw new Error("OpenAI API key is missing. Add your API key in Settings (⚙️) → Models.");
       }
+      await streamOpenAI(event, messages, model, settings.openaiKey, undefined, systemPrompt);
     } else if (provider === "anthropic") {
+      if (!settings.anthropicKey) {
+        throw new Error("Anthropic API key is missing. Add your API key in Settings (⚙️) → Models.");
+      }
       await streamAnthropic(event, messages, model, settings.anthropicKey, systemPrompt);
     } else {
       throw new Error(`Unknown provider: ${provider}`);
@@ -1254,21 +1370,7 @@ ipcMain.handle("system:hardware", async () => {
   };
 });
 
-// Ollama Pull & Delete Models IPC Handlers
-ipcMain.handle("ollama:pull", async (_e, modelName: string, url = "http://localhost:11434") => {
-  try {
-    const res = await fetch(`${url}/api/pull`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: modelName, stream: false }),
-    });
-    if (!res.ok) return { success: false, error: `HTTP ${res.status}` };
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message || String(err) };
-  }
-});
-
+// Ollama Delete Models IPC Handler
 ipcMain.handle("ollama:delete", async (_e, modelName: string, url = "http://localhost:11434") => {
   try {
     const res = await fetch(`${url}/api/delete`, {

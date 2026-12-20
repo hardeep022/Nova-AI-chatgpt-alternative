@@ -1,7 +1,15 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-type Provider = 'openai' | 'gemini' | 'anthropic' | 'ollama';
-interface Settings { openaiKey: string; geminiKey: string; anthropicKey: string; ollamaUrl: string; defaultModel: string; }
+type Provider = 'ollama' | 'openrouter' | 'gemini' | 'openai' | 'anthropic';
+interface Settings {
+  openrouterKey?: string;
+  openaiKey: string;
+  geminiKey: string;
+  anthropicKey: string;
+  ollamaUrl: string;
+  defaultModel: string;
+  showPaidProviders?: boolean;
+}
 interface ChatPayload {
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   model: string;
@@ -33,6 +41,13 @@ contextBridge.exposeInMainWorld("nova", {
     ipcRenderer.invoke("settings:test", provider, key, ollamaUrl),
   // Ollama
   getOllamaModels: (url?: string): Promise<string[]> => ipcRenderer.invoke("ollama:models", url),
+  pullOllamaModel: (modelName: string, url?: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("ollama:pull", modelName, url),
+  onPullProgress: (fn: (data: { status: string; completed?: number; total?: number; percent?: number }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { status: string; completed?: number; total?: number; percent?: number }) => fn(payload);
+    ipcRenderer.on("ollama:pull-progress", listener);
+    return () => ipcRenderer.removeListener("ollama:pull-progress", listener);
+  },
   // Open external URL in system browser
   openExternal: (url: string) => { ipcRenderer.send("open:external", url); },
   // Local voice runtime
@@ -74,8 +89,6 @@ contextBridge.exposeInMainWorld("nova", {
   getHardwareMetrics: (): Promise<{ platform: string; arch: string; cpuCount: number; cpuModel: string; totalMemGB: string; freeMemGB: string; usedMemGB: string; memUsagePercent: number; processRssMB: number; processHeapMB: number; uptimeHours: string }> =>
     ipcRenderer.invoke("system:hardware"),
   // Ollama Model Operations
-  pullOllamaModel: (modelName: string, url?: string): Promise<{ success: boolean; error?: string }> =>
-    ipcRenderer.invoke("ollama:pull", modelName, url),
   deleteOllamaModel: (modelName: string, url?: string): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("ollama:delete", modelName, url),
   // Workspace & File Tree IPC

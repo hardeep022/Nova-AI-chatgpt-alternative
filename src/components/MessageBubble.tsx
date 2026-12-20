@@ -176,6 +176,35 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                 </button>
               </div>
             </div>
+          ) : message.isError ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--error)' }}>
+                <span style={{ fontSize: '16px' }}>⚠️</span>
+                <span style={{ fontWeight: 600 }}>Generation Issue</span>
+              </div>
+              <p style={{ margin: 0, fontSize: '13px', lineHeight: '1.5', color: 'var(--text-primary)' }}>
+                {content.replace(/^⚠️\s*/, '')}
+              </p>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                {onRegenerate && (
+                  <button
+                    onClick={() => onRegenerate(message.id)}
+                    style={{
+                      background: 'var(--accent)',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '4px 10px',
+                      borderRadius: 'var(--r-xs)',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🔄 Try Again
+                  </button>
+                )}
+              </div>
+            </div>
           ) : isUser ? (
             <span className="msg-content">{content}</span>
           ) : (
@@ -205,13 +234,12 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                 <span
                   style={{
                     display: 'inline-block',
-                    width: '2px',
+                    width: '6px',
                     height: '14px',
                     background: 'var(--accent-light)',
                     marginLeft: '2px',
-                    borderRadius: '1px',
-                    animation: 'cursor-blink 1s ease infinite',
-                    verticalAlign: 'text-bottom',
+                    verticalAlign: 'middle',
+                    animation: 'cursor-blink 0.8s infinite',
                   }}
                 />
               )}
@@ -219,14 +247,32 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
           )}
         </div>
 
-        {/* Meta & Action Controls */}
-        {!isStreaming && !isEditing && (
+        {/* Message Footer / Actions */}
+        {!isThinking && !isEditing && (
           <div className="msg-meta" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span>{formatTime(message.timestamp)}</span>
-            {message.model && (
+            <span className="msg-time">{formatTime(message.timestamp)}</span>
+
+            {!isUser && message.model && (
               <>
                 <span>·</span>
-                <span>{message.model}</span>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    color: 'var(--accent-light)',
+                    fontWeight: 600,
+                    background: 'rgba(99,102,241,0.1)',
+                    padding: '1px 6px',
+                    borderRadius: '4px',
+                  }}
+                >
+                  {message.model === 'llama3.2'
+                    ? 'Llama 3.2 (Fast Everyday)'
+                    : message.model === 'qwen2.5-coder:1.5b' || message.model === 'qwen2.5-coder'
+                    ? 'Qwen 2.5 Coder (Fast Coding)'
+                    : message.model === 'gemini-2.0-flash'
+                    ? 'Gemini Free'
+                    : message.model}
+                </span>
               </>
             )}
 

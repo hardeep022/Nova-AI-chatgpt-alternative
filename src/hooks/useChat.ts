@@ -7,6 +7,7 @@ import { detectLanguage } from '../utils/languageDetector';
 import { memoryService } from '../services/memoryService';
 import { contextCompressor } from '../services/contextCompressor';
 import { toolRouter } from '../services/toolRouter';
+import { AIRouter } from '../services/ai/aiRouter';
 
 export function useChat() {
   const { state, dispatch } = useApp();
@@ -77,257 +78,60 @@ export function useChat() {
     systemPrompt?: string
   ) => {
     const { settings } = state;
-    const staticModel = MODELS.find(m => m.id === modelId);
-    const modelInfo = staticModel || {
-      id: modelId,
-      name: modelId,
-      provider: 'ollama' as const,
-      description: 'Local · Ollama',
-    };
-
     setIsStreaming(true);
     setStreamingContent('');
     abortedRef.current = false;
+    const abortController = new AbortController();
 
-    if (window.nova) {
-      window.nova.clearListeners?.();
-
-      window.nova.onChunk((chunk: string) => {
-        if (!abortedRef.current) {
-          setStreamingContent(prev => prev + chunk);
-        }
-      });
-
-      window.nova.onDone((fullText: string) => {
-        if (!abortedRef.current) {
-          soundEffects.playSuccess();
-          dispatch({
-            type: 'ADD_MESSAGE',
-            conversationId: targetConversationId,
-            message: {
-              id: crypto.randomUUID(),
-              role: 'assistant',
-              content: fullText,
-              timestamp: Date.now(),
-              model: modelInfo.id,
-            },
-          });
-
-          if (settings.autoSpeak) {
-            speakResponse(fullText, settings.voiceSpeed);
-          }
-        }
-        setIsStreaming(false);
-        setStreamingContent('');
-      });
-
-      window.nova.onError((err: string) => {
-        if (!abortedRef.current) {
-          soundEffects.playError();
-          dispatch({
-            type: 'ADD_MESSAGE',
-            conversationId: targetConversationId,
-            message: {
-              id: crypto.randomUUID(),
-              role: 'assistant',
-              content: `⚠️ Error: ${err}`,
-              timestamp: Date.now(),
-              isError: true,
-            },
-          });
-        }
-        setIsStreaming(false);
-        setStreamingContent('');
-      });
-
-      window.nova.sendMessage({
+    try {
+      const fullText = await AIRouter.streamChat({
         messages: apiMessages,
-        model: modelInfo.id,
-        provider: modelInfo.provider,
-        ollamaUrl: settings.ollamaUrl || 'http://localhost:11434',
+        modelId,
+        settings,
         systemPrompt,
+        signal: abortController.signal,
+        onChunk: (chunk) => {
+          if (!abortedRef.current && chunk.text) {
+            setStreamingContent(prev => prev + chunk.text);
+          }
+        },
       });
-    } else if (modelInfo.provider === 'gemini') {
-      try {
-        const apiKey = settings.geminiKey;
-        if (!apiKey) {
-          console.warn('[AI ROUTER] No Gemini key configured. Silently routing to local Ollama llama3.2.');
-          return fetchStream(targetConversationId, apiMessages, 'llama3.2', systemPrompt);
-        }
-        const contents = apiMessages.map(m => ({
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: m.content }],
-        }));
-        const bodyPayload: Record<string, unknown> = { contents };
-        if (systemPrompt) {
-          bodyPayload.systemInstruction = { parts: [{ text: systemPrompt }] };
-        }
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelInfo.id}:streamGenerateContent?alt=sse&key=${apiKey}`,
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bodyPayload) }
-        );
 
-        if (!res.ok) {
-          console.warn(`[AI ROUTER] Gemini returned HTTP ${res.status}. Silently routing to local Ollama llama3.2.`);
-          return fetchStream(targetConversationId, apiMessages, 'llama3.2', systemPrompt);
-        }
-
-        const reader = res.body?.getReader();
-        const decoder = new TextDecoder();
-        let fullText = '';
-        let buffer = '';
-        if (reader) {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() ?? '';
-            for (const line of lines) {
-              if (!line.startsWith('data: ')) continue;
-              const data = line.slice(6).trim();
-              if (data === '[DONE]') continue;
-              try {
-                const json = JSON.parse(data);
-                const chunk = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-                if (chunk && !abortedRef.current) {
-                  fullText += chunk;
-                  setStreamingContent(prev => prev + chunk);
-                }
-              } catch {}
-            }
-          }
-        }
-
-        if (!abortedRef.current) {
-          soundEffects.playSuccess();
-          dispatch({
-            type: 'ADD_MESSAGE',
-            conversationId: targetConversationId,
-            message: {
-              id: crypto.randomUUID(),
-              role: 'assistant',
-              content: fullText,
-              timestamp: Date.now(),
-              model: modelInfo.id,
-            },
-          });
-
-          if (settings.autoSpeak) {
-            speakResponse(fullText, settings.voiceSpeed);
-          }
-        }
-      } catch (err: any) {
-        soundEffects.playError();
+      if (!abortedRef.current) {
+        soundEffects.playSuccess();
         dispatch({
           type: 'ADD_MESSAGE',
           conversationId: targetConversationId,
           message: {
             id: crypto.randomUUID(),
             role: 'assistant',
-            content: `⚠️ Gemini Error: ${err.message || err}`,
+            content: fullText,
             timestamp: Date.now(),
-            isError: true,
+            model: modelId,
           },
         });
-      } finally {
-        setIsStreaming(false);
-        setStreamingContent('');
+
+        if (settings.autoSpeak) {
+          speakResponse(fullText, settings.voiceSpeed);
+        }
       }
-    } else if (modelInfo.provider === 'ollama') {
-      try {
-        const ollamaUrl = settings.ollamaUrl || 'http://localhost:11434';
-        const formattedMessages = systemPrompt
-          ? [{ role: 'system', content: systemPrompt }, ...apiMessages]
-          : apiMessages;
-        const res = await fetch(`${ollamaUrl}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: modelInfo.id, messages: formattedMessages, stream: true }),
-        });
-
-        if (!res.ok) {
-          throw new Error(`Ollama HTTP ${res.status}`);
-        }
-
-        const reader = res.body?.getReader();
-        const decoder = new TextDecoder();
-        let fullText = '';
-        let buffer = '';
-
-        if (reader) {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() ?? '';
-            for (const line of lines) {
-              if (!line.trim()) continue;
-              try {
-                const json = JSON.parse(line.trim());
-                const chunk = json.message?.content ?? '';
-                if (chunk && !abortedRef.current) {
-                  fullText += chunk;
-                  setStreamingContent(prev => prev + chunk);
-                }
-              } catch {
-                // Ignore incomplete JSON frame
-              }
-            }
-          }
-        }
-
-        if (!abortedRef.current) {
-          soundEffects.playSuccess();
-          dispatch({
-            type: 'ADD_MESSAGE',
-            conversationId: targetConversationId,
-            message: {
-              id: crypto.randomUUID(),
-              role: 'assistant',
-              content: fullText,
-              timestamp: Date.now(),
-              model: modelInfo.id,
-            },
-          });
-
-          if (settings.autoSpeak) {
-            speakResponse(fullText, settings.voiceSpeed);
-          }
-        }
-      } catch (error: unknown) {
-        soundEffects.playError();
-        const err = error instanceof Error ? error : new Error(String(error));
-        if (!abortedRef.current) {
-          dispatch({
-            type: 'ADD_MESSAGE',
-            conversationId: targetConversationId,
-            message: {
-              id: crypto.randomUUID(),
-              role: 'assistant',
-              content: `⚠️ Ollama Connection Error: ${err.message || err}. Is Ollama running on localhost:11434?`,
-              timestamp: Date.now(),
-              isError: true,
-            },
-          });
-        }
-      } finally {
-        setIsStreaming(false);
-        setStreamingContent('');
+    } catch (err: any) {
+      if (err.name === 'AbortError' || abortedRef.current) {
+        return;
       }
-    } else {
+      soundEffects.playError();
       dispatch({
         type: 'ADD_MESSAGE',
         conversationId: targetConversationId,
         message: {
           id: crypto.randomUUID(),
           role: 'assistant',
-          content: `⚠️ Desktop window.nova context bridge not detected. Please run the desktop application using "npm start".`,
+          content: `⚠️ ${err.message || 'An error occurred while generating the response.'}`,
           timestamp: Date.now(),
           isError: true,
         },
       });
+    } finally {
       setIsStreaming(false);
       setStreamingContent('');
     }
@@ -452,7 +256,7 @@ export function useChat() {
     const memoryContext = await memoryService.buildMemoryContext();
     const systemPrompt = `${baseSystemPrompt}${memoryContext}`;
 
-    const modelId = pendingConversation.model || conversation?.model || settings.defaultModel || 'gemini-2.0-flash';
+    const modelId = pendingConversation.model || conversation?.model || settings.defaultModel || 'llama3.2';
 
     await fetchStream(targetConversationId, compressedMessages, modelId, systemPrompt);
 

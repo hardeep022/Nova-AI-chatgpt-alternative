@@ -52,7 +52,15 @@ export function routeModelForTask(
     }
   }
 
-  // Fallback to default model
+  // Fast model matching for quick/simple tasks
+  if (category === 'simple_qa') {
+    const fastModel = availableModels.find(m => m.id === 'qwen3:1.7b' || m.id === 'llama3.2');
+    if (fastModel && userDefaultModel === 'qwen3:1.7b') {
+      return { category, recommendedModelId: fastModel.id, reason: 'Selected fast lightweight model for quick task' };
+    }
+  }
+
+  // Fallback to user-configured default model
   return {
     category,
     recommendedModelId: userDefaultModel || availableModels[0]?.id || 'llama3.2',

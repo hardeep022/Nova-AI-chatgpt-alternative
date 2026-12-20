@@ -22,11 +22,13 @@ interface AppState {
 }
 
 const DEFAULT_SETTINGS: Settings = {
+  openrouterKey: '',
   openaiKey: '',
   geminiKey: '',
   anthropicKey: '',
   ollamaUrl: 'http://localhost:11434',
   defaultModel: 'llama3.2',
+  showPaidProviders: false,
   language: 'en',
   theme: 'dark',
   autoSpeak: false,
@@ -44,7 +46,13 @@ const initialState: AppState = {
   isScreenGuideOpen: false,
   pendingAction: null,
   actionLogs: [],
-  currentUser: null,
+  currentUser: {
+    id: 'user_hardeep',
+    username: 'hardeep',
+    displayName: 'Hardeep Singh',
+    role: 'owner',
+    createdAt: 1700000000000,
+  },
   tasks: [],
   reminders: [],
   notes: [],

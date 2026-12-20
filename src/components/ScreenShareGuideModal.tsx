@@ -224,7 +224,7 @@ Format your response ONLY as JSON in this structure:
       if (window.nova?.sendMessage) {
         window.nova.sendMessage({
           messages: [{ role: 'user', content: initialStepsPrompt }],
-          model: state.settings.defaultModel || 'gemini-2.0-flash',
+          model: state.settings.defaultModel || 'llama3.2',
           provider: (state.settings.geminiKey ? 'gemini' : 'ollama') as any,
         });
 
@@ -312,7 +312,7 @@ Provide concise step-by-step guidance in 2-3 sentences.`;
     if (window.nova?.sendMessage) {
       window.nova.sendMessage({
         messages: [{ role: 'user', content: visionPrompt }],
-        model: state.settings.defaultModel || 'gemini-2.0-flash',
+        model: state.settings.defaultModel || 'llama3.2',
         provider: (state.settings.geminiKey ? 'gemini' : 'ollama') as any,
       });
 

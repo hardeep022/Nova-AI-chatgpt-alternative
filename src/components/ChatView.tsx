@@ -5,100 +5,56 @@ import { useToast } from './Toast';
 import { useTranslation } from '../i18n/I18nContext';
 import { MessageBubble } from './MessageBubble';
 import { InputBar } from './InputBar';
-import { parseSystemAction } from '../services/systemActions';
 import { MODELS, ASSISTANT_MODES, type AssistantMode } from '../types';
-import { executeDeepResearch, type DeepResearchReport } from '../services/deepResearchEngine';
 
 const PrivacyCenterModal = lazy(() => import('./PrivacyCenterModal').then(m => ({ default: m.PrivacyCenterModal })));
-const ResearchReportModal = lazy(() => import('./ResearchReportModal').then(m => ({ default: m.ResearchReportModal })));
-const DataAnalysisModal = lazy(() => import('./DataAnalysisModal').then(m => ({ default: m.DataAnalysisModal })));
-const CustomAssistantBuilderModal = lazy(() => import('./CustomAssistantBuilderModal').then(m => ({ default: m.CustomAssistantBuilderModal })));
-const ImageGenModal = lazy(() => import('./ImageGenModal').then(m => ({ default: m.ImageGenModal })));
-const InteractiveCanvasModal = lazy(() => import('./InteractiveCanvasModal').then(m => ({ default: m.InteractiveCanvasModal })));
 const GlobalSearchModal = lazy(() => import('./GlobalSearchModal').then(m => ({ default: m.GlobalSearchModal })));
-const AudioAnalysisModal = lazy(() => import('./AudioAnalysisModal').then(m => ({ default: m.AudioAnalysisModal })));
-const AudioDeviceModal = lazy(() => import('./AudioDeviceModal').then(m => ({ default: m.AudioDeviceModal })));
 
-
-
-const MODE_SUGGESTIONS: Record<AssistantMode, Array<{ icon: string; text: string }>> = {
-  general: [
-    { icon: '⚡', text: 'Explain quantum computing in simple terms' },
-    { icon: '🌍', text: 'What are the most significant scientific breakthroughs this decade?' },
-    { icon: '✍️', text: 'Help me write a professional follow-up email' },
-    { icon: '🔍', text: 'Compare SQLite vs PostgreSQL for desktop apps' },
-  ],
-  coding: [
-    { icon: '🐍', text: 'Write a Python script to monitor system CPU and memory usage' },
-    { icon: '⚛️', text: 'How do React 19 server components work vs client components?' },
-    { icon: '🛠️', text: 'Debug this TypeScript generic type constraint error' },
-    { icon: '🚀', text: 'Refactor this async function for optimal concurrency' },
-  ],
-  learning: [
-    { icon: '🧠', text: 'Explain how neural networks learn with backpropagation' },
-    { icon: '📚', text: 'Create a 5-step study guide for learning Rust from scratch' },
-    { icon: '💡', text: 'Give me a quiz on computer networking fundamentals' },
-    { icon: '🎯', text: 'Use the Feynman technique to teach me blockchain consensus' },
-  ],
-  research: [
-    { icon: '🔬', text: 'Synthesize the pros and cons of local LLMs vs Cloud APIs' },
-    { icon: '📊', text: 'Generate a comparison matrix of AES-256 vs ChaCha20-Poly1305' },
-    { icon: '📑', text: 'Summarize key principles of Zero Trust Architecture' },
-    { icon: '📈', text: 'Analyze trends in edge computing and WebAssembly' },
-  ],
-  productivity: [
-    { icon: '✅', text: 'Help me prioritize my weekly task backlog using Eisenhower Matrix' },
-    { icon: '⏱️', text: 'Draft a Pomodoro sprint schedule for deep work sessions' },
-    { icon: '📋', text: 'Turn these meeting notes into an actionable checklist with deadlines' },
-    { icon: '🎯', text: 'Design a daily morning routine for maximum focus and flow' },
-  ],
-  cybersecurity: [
-    { icon: '🛡️', text: 'How do I protect my application against Cross-Site Scripting (XSS)?' },
-    { icon: '🔐', text: 'Explain how public key cryptography and Diffie-Hellman work' },
-    { icon: '🎣', text: 'Analyze this sample email for spear-phishing indicators' },
-    { icon: '🔍', text: 'What is the difference between SHA-256 and HMAC-SHA256?' },
-  ],
-  writing: [
-    { icon: '✉️', text: 'Write a polite but firm email requesting an invoice payment' },
-    { icon: '📝', text: 'Proofread and elevate the tone of this project introduction' },
-    { icon: '📢', text: 'Draft a product launch announcement for developer tools' },
-    { icon: '🎨', text: 'Rewrite this technical explanation in clear, engaging prose' },
-  ],
-};
-
-interface ChatViewProps {
+interface Props {
   onAgentPrompt?: (prompt: string) => void;
+  onOpenImageGen?: () => void;
+  onOpenCanvas?: () => void;
+  onOpenMemory?: () => void;
 }
 
-export function ChatView({ onAgentPrompt }: ChatViewProps = {}) {
-
-  const { activeConversation, state, dispatch } = useApp();
-  const { sendMessage, regenerate, editAndResend, deleteMessage, isStreaming, streamingContent, stopStreaming } = useChat();
-  const toast = useToast();
+export function ChatView({
+  onAgentPrompt,
+  onOpenImageGen,
+  onOpenCanvas,
+}: Props) {
+  const { state, dispatch } = useApp();
+  const { activeConversationId, conversations } = state;
   const { t } = useTranslation();
+  const toast = useToast();
 
+  const activeConversation = conversations.find(c => c.id === activeConversationId);
+
+  const {
+    isStreaming,
+    streamingContent,
+    sendMessage,
+    regenerate,
+    editAndResend,
+    deleteMessage,
+    stopStreaming,
+  } = useChat(activeConversationId);
+
+  // Modals state
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
-  const [isResearchOpen, setIsResearchOpen] = useState(false);
-  const [researchReport, setResearchReport] = useState<DeepResearchReport | null>(null);
-  const [isDataOpen, setIsDataOpen] = useState(false);
-  const [dataResult, setDataResult] = useState<any>(null);
-  const [isAssistantBuilderOpen, setIsAssistantBuilderOpen] = useState(false);
-  const [isImageGenOpen, setIsImageGenOpen] = useState(false);
-  const [isCanvasOpen, setIsCanvasOpen] = useState(false);
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
-  const [isAudioAnalysisOpen, setIsAudioAnalysisOpen] = useState(false);
-  const [isAudioDeviceOpen, setIsAudioDeviceOpen] = useState(false);
 
-
-
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const messagesRef = useRef<HTMLDivElement>(null);
-
-
+  // Title Editing & Dropdowns
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [headerTitle, setHeaderTitle] = useState('');
   const [showModelDropdown, setShowModelDropdown] = useState(false);
+  const [showModeDropdown, setShowModeDropdown] = useState(false);
+  const [showExportDropdown, setShowExportDropdown] = useState(false);
+
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
 
   const currentMode: AssistantMode = activeConversation?.mode ?? 'general';
   const currentModeConfig = ASSISTANT_MODES.find(m => m.id === currentMode) ?? ASSISTANT_MODES[0];
@@ -112,22 +68,27 @@ export function ChatView({ onAgentPrompt }: ChatViewProps = {}) {
     description: 'Local Model',
   };
 
-  // Estimated token count
-  const totalEstimatedTokens = useMemo(() => {
-    const totalChars = messages.reduce((acc, m) => acc + (m.content?.length || 0), 0);
-    return Math.round(totalChars / 4);
-  }, [messages]);
-
-  // Close model menu on outside click
+  // Close menus on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
         setShowModelDropdown(false);
       }
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setShowModeDropdown(false);
+      }
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setShowExportDropdown(false);
+      }
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, []);
+
+  // Auto-scroll to bottom
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, streamingContent]);
 
   const handleStartEditTitle = () => {
     if (activeConversation) {
@@ -144,10 +105,23 @@ export function ChatView({ onAgentPrompt }: ChatViewProps = {}) {
   };
 
   const handleSelectModel = (selectedModelId: string) => {
+    const selectedDef = ModelRegistry.getModel(selectedModelId);
     if (activeConversation) {
       dispatch({ type: 'SET_MODEL', conversationId: activeConversation.id, model: selectedModelId });
+    } else {
+      dispatch({ type: 'UPDATE_SETTINGS', settings: { defaultModel: selectedModelId } });
     }
     setShowModelDropdown(false);
+
+    if (selectedDef) {
+      if (selectedDef.provider === 'openrouter' && !state.settings.openrouterKey) {
+        toast.warning('OpenRouter Free requires an API Key. Click [Configure] to enter your key in Settings.');
+      } else if (selectedDef.provider === 'gemini' && !state.settings.geminiKey) {
+        toast.warning('Google Gemini requires an API Key. Click [Configure] to enter your key in Settings.');
+      } else {
+        toast.success(`Selected model: ${selectedDef.displayName}`);
+      }
+    }
   };
 
   const handleSelectMode = (mode: AssistantMode) => {
@@ -157,627 +131,442 @@ export function ChatView({ onAgentPrompt }: ChatViewProps = {}) {
       const id = crypto.randomUUID();
       dispatch({ type: 'NEW_CHAT', id, mode });
     }
+    setShowModeDropdown(false);
   };
 
-  // Auto-scroll to bottom
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, streamingContent]);
-
-  const handleSendMessageWithActionCheck = async (content: string, conversationId?: string) => {
-    const action = parseSystemAction(content);
-    if (action) {
-      if (action.riskLevel === 'blocked') {
-        toast.error(`⚠️ Blocked dangerous action: ${action.description}`);
-        dispatch({
-          type: 'ADD_ACTION_LOG',
-          log: {
-            id: crypto.randomUUID(),
-            actionType: action.actionType,
-            riskLevel: 'blocked',
-            status: 'blocked',
-            target: action.target,
-            details: 'Blocked by safety sandbox policies',
-            timestamp: Date.now(),
-          },
-        });
-        return;
-      }
-
-      if (action.riskLevel === 'warning') {
-        dispatch({ type: 'SET_PENDING_ACTION', action });
-        return;
-      }
-
-      // Safe action: execute directly
-      if (window.nova?.executeAction) {
-        toast.info(`Executing: ${action.description}…`);
-        const res = await window.nova.executeAction({ type: action.actionType as any, target: action.target });
-        dispatch({
-          type: 'ADD_ACTION_LOG',
-          log: {
-            id: crypto.randomUUID(),
-            actionType: action.actionType,
-            riskLevel: 'safe',
-            status: (res.success || res.ok) ? 'executed' : 'failed',
-            target: action.target,
-            details: res.output || res.error || res.reason,
-            timestamp: Date.now(),
-          },
-        });
-        if (res.success || res.ok) {
-          toast.success(res.output || `Opened ${action.target}`);
-        } else {
-          toast.error(res.error || `Failed to execute action`);
-        }
-      }
+  const handleSendMessage = (content: string) => {
+    if (onAgentPrompt && (currentMode === 'coding' || content.length > 15)) {
+      onAgentPrompt(content);
     }
 
-      if (onAgentPrompt && (currentMode === 'coding' || content.length > 15)) {
-        onAgentPrompt(content);
-      }
-
-      if (!activeConversation && !conversationId) {
-        const newId = crypto.randomUUID();
-        dispatch({ type: 'NEW_CHAT', id: newId, mode: currentMode });
-        sendMessage(content, newId);
-      } else {
-        sendMessage(content, conversationId);
-      }
-    };
-
-
-  const handleSuggestion = (text: string) => {
-    handleSendMessageWithActionCheck(text);
+    if (!activeConversation) {
+      const newId = crypto.randomUUID();
+      dispatch({ type: 'NEW_CHAT', id: newId, mode: currentMode });
+      sendMessage(content, newId);
+    } else {
+      sendMessage(content, activeConversation.id);
+    }
   };
 
   const exportAsMarkdown = () => {
     if (!activeConversation) return;
     let md = `# ${activeConversation.title}\n\n`;
-    md += `*Exported from Hardeep Assistant on ${new Date().toLocaleString()}*\n\n---\n\n`;
+    md += `*Exported from Nova on ${new Date().toLocaleString()}*\n\n---\n\n`;
     for (const m of activeConversation.messages) {
       const roleName = m.role === 'user' ? 'User' : 'Assistant';
       md += `### ${roleName}\n${m.content}\n\n`;
     }
-    const blob = new Blob([md], { type: 'text/markdown' });
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${activeConversation.title.replace(/[^a-z0-9_-]/gi, '_')}.md`;
+    a.download = `${activeConversation.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_${Date.now()}.md`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success('Exported conversation as Markdown (.md)');
-  };
-
-  const exportAsJSON = () => {
-    if (!activeConversation) return;
-    const json = JSON.stringify(activeConversation, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${activeConversation.title.replace(/[^a-z0-9_-]/gi, '_')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success('Exported conversation as JSON (.json)');
+    setShowExportDropdown(false);
   };
 
   const exportAsText = () => {
     if (!activeConversation) return;
-    let txt = `${activeConversation.title.toUpperCase()}\n`;
-    txt += `Exported on: ${new Date().toLocaleString()}\n`;
-    txt += `-------------------------------------------\n\n`;
+    let txt = `CONVERSATION: ${activeConversation.title}\n`;
+    txt += `Date: ${new Date().toLocaleString()}\n`;
+    txt += `Mode: ${activeConversation.mode || 'general'}\n`;
+    txt += `Model: ${activeConversation.model || state.settings.defaultModel}\n`;
+    txt += `--------------------------------------------------\n\n`;
     for (const m of activeConversation.messages) {
       const roleName = m.role === 'user' ? 'USER' : 'ASSISTANT';
-      txt += `[${roleName}]:\n${m.content}\n\n`;
+      const time = new Date(m.timestamp).toLocaleTimeString();
+      txt += `[${time}] ${roleName}:\n${m.content}\n\n`;
     }
-    const blob = new Blob([txt], { type: 'text/plain' });
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${activeConversation.title.replace(/[^a-z0-9_-]/gi, '_')}.txt`;
+    a.download = `${activeConversation.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_${Date.now()}.txt`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success('Exported conversation as Text (.txt)');
+    setShowExportDropdown(false);
   };
 
   const hasMessages = messages.length > 0;
-  const suggestions = MODE_SUGGESTIONS[currentMode] || MODE_SUGGESTIONS.general;
 
   return (
-    <main className="chat-view" style={{ position: 'relative' }}>
-      {/* Background Watermark */}
-      <div className="bg-watermark-text">HARDEEP</div>
+    <div className="nova-chat-view">
+      {/* ── 1. Clean Top Bar ── */}
+      <header className="nova-top-bar">
+        {/* Left: Conversation Title & Mode */}
+        <div className="topbar-left">
+          {activeConversation ? (
+            <div className="topbar-title-wrapper">
+              {isEditingTitle ? (
+                <input
+                  type="text"
+                  value={headerTitle}
+                  onChange={e => setHeaderTitle(e.target.value)}
+                  onBlur={saveHeaderTitle}
+                  onKeyDown={e => e.key === 'Enter' && saveHeaderTitle()}
+                  className="topbar-title-input"
+                  autoFocus
+                />
+              ) : (
+                <h2 className="topbar-title" onClick={handleStartEditTitle} title="Click to rename">
+                  {activeConversation.title}
+                  <span className="title-edit-hint">✏️</span>
+                </h2>
+              )}
 
-
-      {/* Header */}
-      {activeConversation && (
-        <div className="chat-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {isEditingTitle ? (
-              <input
-                type="text"
-                value={headerTitle}
-                onChange={e => setHeaderTitle(e.target.value)}
-                onBlur={saveHeaderTitle}
-                onKeyDown={e => e.key === 'Enter' && saveHeaderTitle()}
-                style={{
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--accent)',
-                  borderRadius: 'var(--r-xs)',
-                  padding: '4px 8px',
-                  fontSize: '14px',
-                  fontWeight: 600,
-                }}
-                autoFocus
-              />
-            ) : (
-              <span
-                className="chat-title"
-                onClick={handleStartEditTitle}
-                style={{ cursor: 'pointer' }}
-                title="Click to edit title"
-              >
-                {activeConversation.title} ✏️
-              </span>
-            )}
-            
-            {/* Interactive Model Selector in Header */}
-            <div style={{ position: 'relative' }} ref={modelMenuRef}>
-              <button
-                className="chat-model-badge interactive"
-                onClick={() => setShowModelDropdown(prev => !prev)}
-                title="Switch model for this conversation"
-                style={{
-                  background: 'var(--accent-dim)',
-                  border: '1px solid var(--border-active)',
-                  color: 'var(--accent-light)',
-                  padding: '3px 8px',
-                  borderRadius: 'var(--r-full)',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <span>{model.name}</span>
-                <span style={{ fontSize: '9px', opacity: 0.7 }}>▼</span>
-              </button>
-
-              {showModelDropdown && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 'calc(100% + 4px)',
-                    left: 0,
-                    zIndex: 100,
-                    background: 'var(--bg-card)',
-                    border: '1px solid var(--border)',
-                    borderRadius: 'var(--r-sm)',
-                    boxShadow: 'var(--shadow-md)',
-                    minWidth: '220px',
-                    padding: '4px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '2px',
-                  }}
+              {/* Mode Selector Pill */}
+              <div className="topbar-menu-anchor" ref={modeMenuRef}>
+                <button
+                  className="topbar-mode-pill"
+                  onClick={() => setShowModeDropdown(p => !p)}
+                  title="Change Assistant Mode"
                 >
-                  <div style={{ padding: '4px 8px', fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                    Select Model
+                  <span className="mode-icon">{currentModeConfig.icon}</span>
+                  <span className="mode-name">{currentModeConfig.name}</span>
+                  <span className="arrow-down">▾</span>
+                </button>
+
+                {showModeDropdown && (
+                  <div className="topbar-dropdown-menu">
+                    <div className="dropdown-menu-header">ASSISTANT MODE</div>
+                    {ASSISTANT_MODES.map(m => (
+                      <button
+                        key={m.id}
+                        className={`dropdown-menu-item ${currentMode === m.id ? 'selected' : ''}`}
+                        onClick={() => handleSelectMode(m.id)}
+                      >
+                        <span>{m.icon}</span>
+                        <div className="item-text">
+                          <strong>{m.name} Mode</strong>
+                          <small>{m.description}</small>
+                        </div>
+                      </button>
+                    ))}
                   </div>
-                  {MODELS.map(m => (
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="topbar-brand-title">
+              <span className="brand-dot" />
+              <span>Nova Assistant</span>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Model Selector, Privacy, Search, Export, Actions */}
+        <div className="topbar-right">
+          {/* Active Model Selector */}
+          <div className="topbar-menu-anchor" ref={modelMenuRef}>
+            <button
+              className="topbar-pill-btn model"
+              onClick={() => setShowModelDropdown(p => !p)}
+              title="Select AI Model"
+            >
+              <span className="pill-dot" style={{ background: model.provider === 'ollama' ? '#22c55e' : '#8b5cf6' }} />
+              <span className="pill-text">{model.name}</span>
+              <span className="arrow-down">▾</span>
+            </button>
+
+            {showModelDropdown && (
+              <div className="topbar-dropdown-menu" style={{ maxHeight: '420px', overflowY: 'auto', minWidth: '280px' }}>
+                <div className="dropdown-menu-header">AI MODEL CATALOG</div>
+
+                {/* ⭐ BEST FREE EVERYDAY */}
+                <div className="dropdown-menu-section-label">⭐ BEST FREE EVERYDAY</div>
+                {MODELS.filter(m => m.category === 'best_free').map(m => {
+                  const isSelected = modelId === m.id;
+                  const hasKey = !!state.settings.openrouterKey;
+                  return (
                     <button
                       key={m.id}
+                      className={`dropdown-menu-item ${isSelected ? 'selected' : ''}`}
                       onClick={() => handleSelectModel(m.id)}
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'flex-start',
-                        padding: '6px 8px',
-                        borderRadius: 'var(--r-xs)',
-                        border: 'none',
-                        background: m.id === model.id ? 'var(--accent-dim)' : 'transparent',
-                        color: m.id === model.id ? 'var(--accent-light)' : 'var(--text-primary)',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                      }}
+                      title={m.description}
                     >
-                      <span style={{ fontSize: '12px', fontWeight: 500 }}>{m.name}</span>
-                      <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{m.description}</span>
+                      <span style={{ color: hasKey ? 'var(--success)' : 'var(--error)', fontSize: '10px' }}>●</span>
+                      <div className="item-text" style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <strong>{m.name}</strong>
+                          <span style={{ fontSize: '9px', color: hasKey ? 'var(--success)' : 'var(--error)', fontWeight: 600 }}>
+                            {hasKey ? 'Free Tier' : 'Key Required'}
+                          </span>
+                        </div>
+                        <small>{m.description}</small>
+                      </div>
                     </button>
-                  ))}
+                  );
+                })}
+
+                {/* ⚡ FAST / LIGHTWEIGHT */}
+                <div className="dropdown-menu-section-label">⚡ FAST / LIGHTWEIGHT</div>
+                {MODELS.filter(m => m.category === 'lightweight').map(m => {
+                  const isSelected = modelId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      className={`dropdown-menu-item ${isSelected ? 'selected' : ''}`}
+                      onClick={() => handleSelectModel(m.id)}
+                      title={m.description}
+                    >
+                      <span>⚡</span>
+                      <div className="item-text" style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <strong>{m.name}</strong>
+                          <span style={{ fontSize: '9px', color: 'var(--success)', fontWeight: 600 }}>Fast Local</span>
+                        </div>
+                        <small>{m.description}</small>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* 🔒 PRIVATE / OFFLINE */}
+                <div className="dropdown-menu-section-label">🔒 PRIVATE / OFFLINE</div>
+                {MODELS.filter(m => m.category === 'private').map(m => {
+                  const isSelected = modelId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      className={`dropdown-menu-item ${isSelected ? 'selected' : ''}`}
+                      onClick={() => handleSelectModel(m.id)}
+                      title={m.description}
+                    >
+                      <span>🔒</span>
+                      <div className="item-text" style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <strong>{m.name}</strong>
+                          <span style={{ fontSize: '9px', color: 'var(--success)', fontWeight: 600 }}>Local</span>
+                        </div>
+                        <small>{m.description}</small>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* 💻 CODING */}
+                <div className="dropdown-menu-section-label">💻 CODING (LOCAL)</div>
+                {MODELS.filter(m => m.category === 'coding').map(m => {
+                  const isSelected = modelId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      className={`dropdown-menu-item ${isSelected ? 'selected' : ''}`}
+                      onClick={() => handleSelectModel(m.id)}
+                      title={m.description}
+                    >
+                      <span>🦙</span>
+                      <div className="item-text" style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <strong>{m.name}</strong>
+                          <span style={{ fontSize: '9px', color: 'var(--success)', fontWeight: 600 }}>Local</span>
+                        </div>
+                        <small>{m.description}</small>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* ☁️ FREE CLOUD */}
+                <div className="dropdown-menu-section-label">☁️ FREE CLOUD</div>
+                {MODELS.filter(m => m.category === 'free_cloud').map(m => {
+                  const isSelected = modelId === m.id;
+                  const hasKey = !!state.settings.geminiKey;
+                  return (
+                    <button
+                      key={m.id}
+                      className={`dropdown-menu-item ${isSelected ? 'selected' : ''}`}
+                      onClick={() => handleSelectModel(m.id)}
+                      title={m.description}
+                    >
+                      <span>🔵</span>
+                      <div className="item-text" style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <strong>{m.name}</strong>
+                          <span style={{ fontSize: '9px', color: hasKey ? 'var(--success)' : 'var(--error)', fontWeight: 600 }}>
+                            {hasKey ? 'Free Tier' : 'Key Required'}
+                          </span>
+                        </div>
+                        <small>{m.description}</small>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* 💳 OPTIONAL PAID MODELS */}
+                {state.settings.showPaidProviders && (
+                  <>
+                    <div className="dropdown-menu-section-label">💳 OPTIONAL PAID MODELS</div>
+                    {MODELS.filter(m => m.paid).map(m => {
+                      const isSelected = modelId === m.id;
+                      const hasKey = m.provider === 'openai' ? !!state.settings.openaiKey : m.provider === 'anthropic' ? !!state.settings.anthropicKey : !!state.settings.geminiKey;
+                      return (
+                        <button
+                          key={m.id}
+                          className={`dropdown-menu-item ${isSelected ? 'selected' : ''}`}
+                          onClick={() => handleSelectModel(m.id)}
+                          title={m.description}
+                        >
+                          <span style={{ fontSize: '10px' }}>💳</span>
+                          <div className="item-text" style={{ flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <strong>{m.name}</strong>
+                              <span style={{ fontSize: '9px', color: hasKey ? 'var(--accent-light)' : 'var(--error)', fontWeight: 600 }}>
+                                {hasKey ? 'Paid API' : 'Key Required'}
+                              </span>
+                            </div>
+                            <small>{m.description}</small>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Privacy Status Pill */}
+          <button
+            className="topbar-pill-btn privacy"
+            onClick={() => setIsPrivacyOpen(true)}
+            title="Privacy Center (100% Encrypted & Local-First)"
+          >
+            <span className="pill-icon">🔒</span>
+            <span className="pill-text">Private</span>
+          </button>
+
+          {/* Global Search Shortcut */}
+          <button
+            className="topbar-icon-btn"
+            onClick={() => setIsGlobalSearchOpen(true)}
+            title="Global Search (Ctrl+/)"
+          >
+            🔍
+          </button>
+
+          {/* Export Menu */}
+          {activeConversation && hasMessages && (
+            <div className="topbar-menu-anchor" ref={exportMenuRef}>
+              <button
+                className="topbar-icon-btn"
+                onClick={() => setShowExportDropdown(p => !p)}
+                title="Export Conversation"
+              >
+                📥
+              </button>
+
+              {showExportDropdown && (
+                <div className="topbar-dropdown-menu export-menu">
+                  <div className="dropdown-menu-header">EXPORT CHAT</div>
+                  <button className="dropdown-menu-item" onClick={exportAsMarkdown}>
+                    <span>📄</span>
+                    <div className="item-text">
+                      <strong>Markdown (.md)</strong>
+                      <small>Formatted document</small>
+                    </div>
+                  </button>
+                  <button className="dropdown-menu-item" onClick={exportAsText}>
+                    <span>📝</span>
+                    <div className="item-text">
+                      <strong>Plain Text (.txt)</strong>
+                      <small>Raw chat transcript</small>
+                    </div>
+                  </button>
                 </div>
               )}
             </div>
+          )}
 
-            {/* Platform Feature Action Buttons */}
+          {/* Clear / Delete Active Chat */}
+          {activeConversation && (
             <button
-              className="chat-model-badge"
-              onClick={() => setIsPrivacyOpen(true)}
-              title="Privacy & Security Control Center"
-              style={{
-                background: 'rgba(34, 197, 94, 0.15)',
-                border: '1px solid rgba(34, 197, 94, 0.3)',
-                color: '#4ade80',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
+              className="topbar-icon-btn danger"
+              onClick={() => dispatch({ type: 'DELETE_CHAT', id: activeConversation.id })}
+              title="Delete conversation"
             >
-              🛡️ Privacy
+              🗑️
             </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={async () => {
-                const topic = prompt('Enter topic for Deep Research report:');
-                if (topic && topic.trim()) {
-                  toast.info(`Executing deep multi-source research for "${topic}"…`);
-                  const rep = await executeDeepResearch(topic.trim());
-                  setResearchReport(rep);
-                  setIsResearchOpen(true);
-                }
-              }}
-              title="Execute Deep Multi-Source Research"
-              style={{
-                background: 'rgba(168, 85, 247, 0.15)',
-                border: '1px solid rgba(168, 85, 247, 0.3)',
-                color: '#c084fc',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              🔬 Research
-            </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={() => setIsAssistantBuilderOpen(true)}
-              title="Build Custom AI Assistant"
-              style={{
-                background: 'rgba(59, 130, 246, 0.15)',
-                border: '1px solid rgba(59, 130, 246, 0.3)',
-                color: '#60a5fa',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              🛠️ Assistant
-            </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={() => dispatch({ type: 'SET_SCREEN_GUIDE_OPEN', open: true })}
-              title="Screen Sharing & AI Interactive Task Guidance (Ctrl+Shift+S)"
-              style={{
-                background: 'linear-gradient(135deg, rgba(147, 51, 234, 0.25), rgba(6, 182, 212, 0.25))',
-                border: '1px solid rgba(168, 85, 247, 0.5)',
-                color: '#e9d5ff',
-                padding: '3px 10px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                boxShadow: '0 0 10px rgba(168, 85, 247, 0.2)',
-              }}
-            >
-              🖥️ Screen Guide
-            </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={() => setIsImageGenOpen(true)}
-              title="Image Generation & Creative Studio"
-
-              style={{
-                background: 'rgba(236, 72, 153, 0.15)',
-                border: '1px solid rgba(236, 72, 153, 0.3)',
-                color: '#f472b6',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              🎨 Image Gen
-            </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={() => setIsCanvasOpen(true)}
-              title="Interactive Co-Editing Canvas Workspace"
-              style={{
-                background: 'rgba(20, 184, 166, 0.15)',
-                border: '1px solid rgba(20, 184, 166, 0.3)',
-                color: '#2dd4bf',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              ✍️ Canvas
-            </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={() => setIsGlobalSearchOpen(true)}
-              title="Unified Global Search (Ctrl + K)"
-              style={{
-                background: 'rgba(245, 158, 11, 0.15)',
-                border: '1px solid rgba(245, 158, 11, 0.3)',
-                color: '#fbbf24',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              🔍 Search
-            </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={() => setIsAudioAnalysisOpen(true)}
-              title="Audio File & Meeting Intelligence"
-              style={{
-                background: 'rgba(99, 102, 241, 0.15)',
-                border: '1px solid rgba(99, 102, 241, 0.3)',
-                color: '#818cf8',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              🎧 Audio
-            </button>
-
-            <button
-              className="chat-model-badge"
-              onClick={() => setIsAudioDeviceOpen(true)}
-              title="Microphone Hardware Test & Speaker Settings"
-              style={{
-                background: 'rgba(14, 165, 233, 0.15)',
-                border: '1px solid rgba(14, 165, 233, 0.3)',
-                color: '#38bdf8',
-                padding: '3px 8px',
-                borderRadius: 'var(--r-full)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              🎙️ Mic Settings
-            </button>
-
-
-
-            {/* Token Counter Badge */}
-            {hasMessages && (
-              <span
-                style={{
-                  fontSize: '11px',
-                  color: totalEstimatedTokens > 30000 ? 'var(--error)' : 'var(--text-muted)',
-                  background: 'var(--bg-input)',
-                  padding: '2px 6px',
-                  borderRadius: 'var(--r-xs)',
-                  border: '1px solid var(--border)',
-                }}
-                title={totalEstimatedTokens > 30000 ? 'Context size is large. Consider starting a new chat for optimal performance.' : 'Estimated token count'}
-              >
-                ~{totalEstimatedTokens.toLocaleString()} tokens {totalEstimatedTokens > 30000 && '⚠️'}
-              </span>
-            )}
-          </div>
-
-          {/* Export Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <button
-              onClick={exportAsMarkdown}
-              style={{
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border)',
-                color: 'var(--text-secondary)',
-                padding: '4px 8px',
-                borderRadius: 'var(--r-xs)',
-                fontSize: '11px',
-                cursor: 'pointer',
-              }}
-              title="Export as Markdown"
-            >
-              📥 .MD
-            </button>
-            <button
-              onClick={exportAsJSON}
-              style={{
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border)',
-                color: 'var(--text-secondary)',
-                padding: '4px 8px',
-                borderRadius: 'var(--r-xs)',
-                fontSize: '11px',
-                cursor: 'pointer',
-              }}
-              title="Export as JSON"
-            >
-              📥 .JSON
-            </button>
-            <button
-              onClick={exportAsText}
-              style={{
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border)',
-                color: 'var(--text-secondary)',
-                padding: '4px 8px',
-                borderRadius: 'var(--r-xs)',
-                fontSize: '11px',
-                cursor: 'pointer',
-              }}
-              title="Export as Plain Text"
-            >
-              📥 .TXT
-            </button>
-          </div>
+          )}
         </div>
-      )}
+      </header>
 
-      {/* Assistant Mode Tab Bar */}
-      <div className="mode-tab-bar" style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg-surface)', overflowX: 'auto' }}>
-        {ASSISTANT_MODES.map(m => {
-          const isSelected = currentMode === m.id;
-          return (
-            <button
-              key={m.id}
-              onClick={() => handleSelectMode(m.id)}
-              title={m.description}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '4px 10px',
-                borderRadius: 'var(--r-full)',
-                border: isSelected ? '1px solid var(--accent)' : '1px solid transparent',
-                background: isSelected ? 'var(--accent-dim)' : 'transparent',
-                color: isSelected ? 'var(--accent-light)' : 'var(--text-secondary)',
-                fontSize: '12px',
-                fontWeight: isSelected ? 600 : 500,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <span>{m.icon}</span>
-              <span>{m.name}</span>
-            </button>
-          );
-        })}
+      {/* ── 2. Center Workspace (Home Welcome vs Messages Area) ── */}
+      <div className="nova-chat-body">
+        {!activeConversation || !hasMessages ? (
+          /* ── Clean Welcome State ── */
+          <div className="nova-home-container">
+            <div className="nova-home-hero">
+              <div className="nova-hero-logo-glow">
+                <div className="nova-hero-logo">✦</div>
+              </div>
+              <h1 className="nova-hero-title">Hello, I'm Nova</h1>
+              <p className="nova-hero-subtitle">
+                Your intelligent, private, multilingual desktop companion.
+              </p>
+            </div>
+          </div>
+        ) : (
+          /* ── Spacious Active Messages Area ── */
+          <div className="nova-messages-container" ref={messagesRef}>
+            <div className="nova-messages-inner">
+              {messages.map(msg => (
+                <MessageBubble
+                  key={msg.id}
+                  message={msg}
+                  onRegenerate={regenerate}
+                  onEdit={editAndResend}
+                  onDelete={deleteMessage}
+                />
+              ))}
+
+              {/* Streaming AI Response */}
+              {isStreaming && (
+                <MessageBubble
+                  message={{
+                    id: '__streaming__',
+                    role: 'assistant',
+                    content: streamingContent,
+                    timestamp: Date.now(),
+                  }}
+                  isStreaming
+                  streamingContent={streamingContent}
+                />
+              )}
+
+              <div ref={bottomRef} />
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Messages / Empty State */}
-      {!activeConversation || !hasMessages ? (
-        <div className="empty-state">
-          <div className="empty-logo">{currentModeConfig.icon}</div>
-          <div>
-            <p className="empty-heading">{currentModeConfig.name} {t('assistant')}</p>
-            <p className="empty-sub">
-              How can Hardeep Assistant help you today?
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="messages-area" ref={messagesRef}>
-          <div className="messages-inner">
-            {messages.map(msg => (
-              <MessageBubble
-                key={msg.id}
-                message={msg}
-                onRegenerate={regenerate}
-                onEdit={editAndResend}
-                onDelete={deleteMessage}
-              />
-            ))}
-
-            {/* Streaming message */}
-            {isStreaming && (
-              <MessageBubble
-                message={{
-                  id: '__streaming__',
-                  role: 'assistant',
-                  content: streamingContent,
-                  timestamp: 0,
-                }}
-                isStreaming
-                streamingContent={streamingContent}
-              />
-            )}
-
-            <div ref={bottomRef} />
-          </div>
-        </div>
-      )}
-
-      {/* Input Bar */}
-      {activeConversation && (
+      {/* ── 3. Unified Composer ── */}
+      <footer className="nova-chat-footer">
         <InputBar
-          onSend={handleSendMessageWithActionCheck}
+          onSend={handleSendMessage}
           isStreaming={isStreaming}
           onStop={stopStreaming}
+          onOpenScreenGuide={() => dispatch({ type: 'SET_SCREEN_GUIDE_OPEN', open: true })}
+          onOpenImageGen={onOpenImageGen}
+          onOpenCanvas={onOpenCanvas}
+          onOpenSecurityTools={() => dispatch({ type: 'SET_SECURITY_TOOLS_OPEN', open: true })}
         />
-      )}
+      </footer>
 
-      {/* Show input even without a conversation (creates one on send) */}
-      {!activeConversation && (
-        <InputBar
-          onSend={handleSendMessageWithActionCheck}
-          isStreaming={isStreaming}
-          onStop={stopStreaming}
-        />
-      )}
-
-      {/* Feature Modals */}
+      {/* Modals */}
       <Suspense fallback={null}>
         <PrivacyCenterModal
           isOpen={isPrivacyOpen}
           onClose={() => setIsPrivacyOpen(false)}
         />
-        <ResearchReportModal
-          isOpen={isResearchOpen}
-          report={researchReport}
-          onClose={() => setIsResearchOpen(false)}
-        />
-        <DataAnalysisModal
-          isOpen={isDataOpen}
-          dataResult={dataResult}
-          onClose={() => setIsDataOpen(false)}
-        />
-        <CustomAssistantBuilderModal
-          isOpen={isAssistantBuilderOpen}
-          onClose={() => setIsAssistantBuilderOpen(false)}
-          onSaveAssistant={(asst) => {
-            toast.success(`Custom Assistant "${asst.name}" created!`);
-          }}
-        />
-        <ImageGenModal
-          isOpen={isImageGenOpen}
-          onClose={() => setIsImageGenOpen(false)}
-        />
-        <InteractiveCanvasModal
-          isOpen={isCanvasOpen}
-          onClose={() => setIsCanvasOpen(false)}
-        />
         <GlobalSearchModal
           isOpen={isGlobalSearchOpen}
           onClose={() => setIsGlobalSearchOpen(false)}
         />
-        <AudioAnalysisModal
-          isOpen={isAudioAnalysisOpen}
-          onClose={() => setIsAudioAnalysisOpen(false)}
-        />
-        <AudioDeviceModal
-          isOpen={isAudioDeviceOpen}
-          onClose={() => setIsAudioDeviceOpen(false)}
-        />
       </Suspense>
-    </main>
+    </div>
   );
 }
-
-
-
-
