@@ -85,3 +85,9 @@ npm run dist
 ```
 
 > Note: AI features require configuring your own API keys for the providers you use. Never commit API keys to the repository.
+
+---
+
+## Author
+
+Developed by **Hardeep**
